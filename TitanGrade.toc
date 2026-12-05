@@ -25,6 +25,7 @@
 ## Category-zhTW: 戰鬥
 ## Author: llabatut
 ## X-License: GPL-2.0
+## X-Curse-Project-ID: 1854345
 ## Version: 0.1.0
 ## SavedVariablesPerCharacter: TitanGradeDB
 
