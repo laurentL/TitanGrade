@@ -1,0 +1,34 @@
+## Interface: 16001
+## Title: TitanGrade
+## IconTexture: Interface\Icons\INV_Shield_06
+## Notes: Live tank stats for WoW Forever: the attack table of the boss or your target (miss, dodge, parry, block, crit, crushing blow), coverage against its cap, and melee and spell hit against their caps. Works in combat. /tg for settings.
+## Notes-frFR: Stats de tank en direct pour WoW Forever : la table d'attaque du boss ou de ta cible (raté, esquive, parade, blocage, critique, écrasement), la couverture face à son plafond, et le toucher en mêlée et des sorts face aux leurs. Marche en combat. /tg pour les réglages.
+## Notes-deDE: Live-Tankwerte für WoW Forever: die Angriffstabelle des Bosses oder deines Ziels (Verfehlen, Ausweichen, Parieren, Blocken, Krit, Schmetterschlag), Abdeckung gegen ihre Obergrenze sowie Nahkampf- und Zaubertreffer gegen ihre Obergrenzen. Funktioniert im Kampf. /tg für die Einstellungen.
+## Notes-esES: Estadísticas de tanque en directo para WoW Forever: la tabla de ataque del jefe o de tu objetivo (fallo, esquivar, parar, bloquear, crítico, golpe aplastante), la cobertura frente a su tope y el golpe cuerpo a cuerpo y con hechizos frente a los suyos. Funciona en combate. /tg para los ajustes.
+## Notes-esMX: Estadísticas de tanque en directo para WoW Forever: la tabla de ataque del jefe o de tu objetivo (fallo, esquivar, parar, bloquear, crítico, golpe aplastante), la cobertura frente a su tope y el golpe cuerpo a cuerpo y con hechizos frente a los suyos. Funciona en combate. /tg para los ajustes.
+## Notes-itIT: Statistiche da tank in diretta per WoW Forever: la tabella d'attacco del boss o del bersaglio (mancato, schivata, parata, blocco, critico, colpo devastante), la copertura rispetto al suo limite e il colpire in mischia e con incantesimi rispetto ai loro. Funziona in combattimento. /tg per le impostazioni.
+## Notes-ptBR: Estatísticas de tanque ao vivo para WoW Forever: a tabela de ataque do chefe ou do seu alvo (erro, esquiva, aparo, bloqueio, crítico, golpe esmagador), a cobertura frente ao seu limite e o acerto corpo a corpo e de feitiços frente aos deles. Funciona em combate. /tg para as configurações.
+## Notes-ruRU: Показатели танка в реальном времени для WoW Forever: таблица атаки босса или вашей цели (промах, уклонение, парирование, блок, крит, сокрушающий удар), покрытие относительно предела и меткость в ближнем бою и заклинаний относительно их пределов. Работает в бою. Настройки: /tg.
+## Notes-koKR: WoW Forever용 실시간 방어 전담 능력치: 보스나 대상의 공격 판정표 (빗맞힘, 회피, 무기 막기, 방패 막기, 치명타, 강타), 상한 대비 방어 범위, 상한 대비 근접 및 주문 적중. 전투 중에도 작동합니다. 설정: /tg.
+## Notes-zhCN: WoW Forever 的实时坦克属性：首领或目标的攻击判定表（未命中、躲闪、招架、格挡、暴击、碾压）、相对上限的覆盖率，以及相对上限的近战和法术命中。战斗中可用。设置：/tg。
+## Notes-zhTW: WoW Forever 的即時坦克屬性：首領或目標的攻擊判定表（未命中、閃躲、招架、格擋、致命一擊、碾壓）、相對上限的覆蓋率，以及相對上限的近戰和法術命中。戰鬥中可用。設定：/tg。
+## Category: Combat
+## Category-frFR: Combat
+## Category-deDE: Kampf
+## Category-esES: Combate
+## Category-esMX: Combate
+## Category-itIT: Combattimento
+## Category-ptBR: Combate
+## Category-ruRU: Бой
+## Category-koKR: 전투
+## Category-zhCN: 战斗
+## Category-zhTW: 戰鬥
+## Author: llabatut
+## X-License: GPL-2.0
+## Version: 0.1.0
+## SavedVariablesPerCharacter: TitanGradeDB
+
+Locales.lua
+Calc.lua
+TitanGrade.lua
+Options.lua
