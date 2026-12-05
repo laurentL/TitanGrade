@@ -2,6 +2,5 @@ package-as: TitanGrade
 
 ignore:
   - tests
-  - tools
   - media
   - .github
