@@ -105,6 +105,8 @@ local function region(kind)
     function o:SetWidth(w) self.w = w end
     function o:SetHeight(h) self.h = h end
     function o:GetCenter() return 500, 400 end
+    -- Largeur de texte approximative : 6 px par octet.
+    function o:GetStringWidth() return self.text and #self.text * 6 or 0 end
     function o:SetText(t)
         assert(not issecretvalue(t), "SetText avec une valeur secrete")
         self.text = t
@@ -281,6 +283,12 @@ check(rows.crush.value.text == "15.0 %" and rows.crit.value.text == "4.2 %", "ec
 check(gauges.melee.value.text == "3.0 / 8.2 %", "toucher melee : " .. tostring(gauges.melee.value.text))
 check(gauges.spell.value.text == "2.0 / 17.0 %", "toucher sorts : " .. tostring(gauges.spell.value.text))
 check(near(gauges.melee.rating:Fill(), 0) and near(gauges.melee.modifier:Fill(), 3 / 10.25), "jauge melee")
+-- La jauge commence après le libellé le plus long (« Toucher mêlée »).
+local labelW = #L.hitMelee * 6 + 8
+local gx = gauges.melee.frame.points[1][4]
+check(labelW > 70 and gx == 8 + labelW and gauges.spell.frame.points[1][4] == gx,
+    "jauges apres le libelle le plus long : " .. tostring(gx))
+check(gauges.melee.frame.w == 260 - labelW - 90, "largeur de jauge reduite d'autant : " .. tostring(gauges.melee.frame.w))
 
 -- 2. Bouclier sacré hors combat : +30 % de blocage, compté tel quel.
 P.block = 38; tick()

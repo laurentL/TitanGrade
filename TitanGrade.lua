@@ -520,7 +520,15 @@ local function Layout()
             y = y + GAP
         end
     end
+    -- La jauge commence après le plus long des deux libellés (« Toucher
+    -- mêlée » déborde de 70 px en français), au moins à 70 px.
+    gauges.melee.label:SetText(L.hitMelee)
+    gauges.spell.label:SetText(L.hitSpell)
     local labelW, valueW = 70, 90
+    for _, g in pairs(gauges) do
+        local w = g.label:GetStringWidth()
+        if type(w) == "number" and w + 8 > labelW then labelW = math.ceil(w + 8) end
+    end
     for _, key in ipairs({ "melee", "spell" }) do
         local g = gauges[key]
         local on = (key == "melee" and db.showMelee ~= false) or (key == "spell" and db.showSpell ~= false)
