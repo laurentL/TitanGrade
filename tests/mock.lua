@@ -38,6 +38,7 @@ end
 UnitExists = function(u) return u == "target" and P.target ~= nil end
 UnitCanAttack = function(_, u) return u == "target" and P.target ~= nil and P.target.enemy end
 UnitAffectingCombat = function() return P.combat end
+UnitIsUnit = function(a, b) return a == "targettarget" and b == "player" and P.targetOf ~= "other" end
 IsControlKeyDown = function() return P.ctrl == true end
 GetDodgeChance = function() return stat(P.dodge) end
 GetParryChance = function() return stat(P.parry) end
@@ -172,6 +173,14 @@ end
 CreateFrame = frame
 UIParent = frame("Frame")
 function UIParent:GetCenter() return 400, 300 end
+Minimap = frame("Frame", "Minimap", UIParent)
+function Minimap:GetWidth() return 140 end
+function Minimap:GetEffectiveScale() return 1 end
+function Minimap:GetCenter() return 500, 400 end
+GetCursorPosition = function() return (P.cursor or {})[1], (P.cursor or {})[2] end
+local tooltipLines = {}
+GameTooltip = { SetOwner = function() tooltipLines = {} end, AddLine = function(_, t) tooltipLines[#tooltipLines + 1] = t end,
+    Show = function() end, Hide = function() end }
 geterrorhandler = function() return function(e) check(false, "erreur : " .. tostring(e)) end end
 
 -- API Settings de Blizzard, réduite à ce que la page utilise.
@@ -250,7 +259,16 @@ check(type(db) == "table" and db.width == 260 and db.classicCaps == false, "Save
 check(holder.events.PLAYER_REGEN_DISABLED and holder.events.PLAYER_TARGET_CHANGED, "evenements")
 local function mouseCatchers()
     local n = 0
-    for _, f in ipairs(frames) do if f ~= UIParent and f.mouse and f:IsShown() then n = n + 1 end end
+    local function visible(f)
+        while f and f ~= UIParent do
+            if not f:IsShown() then return false end
+            f = f.parent
+        end
+        return true
+    end
+    for _, f in ipairs(frames) do
+        if f ~= UIParent and f ~= _G.TitanGradeMinimapButton and f.mouse and visible(f) then n = n + 1 end
+    end
     return n
 end
 check(mouseCatchers() == 0, "souris libre au chargement, " .. mouseCatchers())
@@ -451,6 +469,89 @@ check(printed[#printed]:find("coupé", 1, true) and not ns.holder.events.UNIT_AU
 SlashCmdList.TITANGRADE("debug clear")
 check(db.debugLog == nil, "/tg debug clear")
 
+-- Statistiques des coups reçus, par écart de niveau avec la cible.
+SlashCmdList.TITANGRADE("stats reset")
+check(printed[#printed] == L.statsReset, "/tg stats reset")
+check(ns.mbar:IsShown() and ns.mbar.caption.text == L.statsNone, "barre mesuree vide : " .. tostring(ns.mbar.caption.text))
+SlashCmdList.TITANGRADE("stats")
+local sf = ns.statsFrame
+check(sf and sf:IsShown() and sf.empty:IsShown() and sf.empty.text == L.statsEmpty, "/tg stats : fenetre vide")
+P.combat = true; P.target = { level = 53, enemy = true }; fire("PLAYER_REGEN_DISABLED")
+for _, hit in ipairs({
+    { "MISS", "" }, { "DODGE", "" }, { "PARRY", "" }, { "BLOCK", "BLOCK" }, { "WOUND", "BLOCK" },
+    { "WOUND", "CRITICAL" }, { "WOUND", "" }, { "WOUND", "" }, { "WOUND", "" }, { "WOUND", "" },
+}) do fire("UNIT_COMBAT", "player", hit[1], hit[2], secret(100), 1) end
+fire("UNIT_COMBAT", "player", "WOUND", "", secret(100), 4)    -- sort de feu : ignoré
+fire("UNIT_COMBAT", "player", "HEAL", "", secret(100), 2)     -- soin : ignoré
+P.targetOf = "other"; fire("UNIT_COMBAT", "player", "DODGE", "", secret(0), 1); P.targetOf = nil  -- frappe un autre
+check(db.stats[1] and db.stats[1].n == 10, "stats : 10 coups contre +1 : " .. tostring(db.stats[1] and db.stats[1].n))
+check(db.stats[1].block == 2 and db.stats[1].crit == 1, "stats : blocages complet et partiel, critique")
+-- En direct, profil table : barre fine et colonne grise.
+tick()
+check(ns.mbar.caption.text == "mesuré · 10 coups", "barre mesuree : legende : " .. tostring(ns.mbar.caption.text))
+check(ns.mbar.parts.miss:IsShown() and ns.mbar.parts.miss.w == 26 and not ns.mbar.parts.crush:IsShown(),
+    "barre mesuree : 10 % de rate sur 260 px : " .. tostring(ns.mbar.parts.miss.w))
+check(rows.avoidance.measured:IsShown() and rows.avoidance.measured.text == "30.0"
+    and rows.coverage.measured.text == "50.0" and rows.crit.measured.text == "10.0", "colonne grise du mesure")
+check(rows.avoidance.value.points[1][4] == 8 + 260 - 34, "valeurs decalees pour la colonne grise")
+check(rows.avoidance.measured.color[1] < 0.5, "moins de 50 coups : gris fonce")
+-- Panneau : note sur l'évitement ; HUD : barre dupliquée et total gris.
+SlashCmdList.TITANGRADE("profile panel"); tick()
+check(not ns.mbar:IsShown() and not rows.avoidance.measured:IsShown(), "panneau : ni barre ni colonne")
+check(rows.avoidance.note:IsShown() and rows.avoidance.note.text == "mesuré 30.0 (10)", "panneau : note : " .. tostring(rows.avoidance.note.text))
+SlashCmdList.TITANGRADE("profile hud"); tick()
+check(ns.mbar:IsShown() and ns.mbar.h == 3 and not ns.mbar.caption:IsShown(), "HUD : barre mesuree fine sans legende")
+check(ns.hud.measured:IsShown() and ns.hud.measured.text == "50.0 %", "HUD : couverture mesuree : " .. tostring(ns.hud.measured.text))
+-- Option : tout masquer.
+ns.SetOption("showMeasured", false); tick()
+check(not ns.mbar:IsShown() and not ns.hud.measured:IsShown(), "option : statistiques mesurees masquees")
+ns.SetOption("showMeasured", true)
+SlashCmdList.TITANGRADE("profile table")
+P.target = { level = -1, enemy = true }; fire("UNIT_COMBAT", "player", "WOUND", "CRUSHING", secret(500), 1)
+check(db.stats[3] and db.stats[3].n == 1 and db.stats[3].crush == 1, "stats : boss ?? compte en +3")
+-- Fenêtre : une ligne par écart, la cible actuelle (boss +3) surlignée.
+check(sf.lines[1].cells.gap.text == "+1" and sf.lines[1].cells.n.text == "10", "fenetre : ligne +1 : " .. tostring(sf.lines[1].cells.gap.text))
+check(sf.lines[1].cells.avoid.text == "30.0 %" and sf.lines[1].cells.expected.text == "17.3 %",
+    "fenetre : evitement mesure et attendu : " .. tostring(sf.lines[1].cells.expected.text))
+check(sf.lines[1].cells.cover.text == "50.0 %" and sf.lines[1].cells.coverExpected.text:find("^%d+%.%d %%$")
+    and sf.headers.cover.text == L.coverage, "fenetre : couverture mesuree et attendue : "
+    .. tostring(sf.lines[1].cells.cover.text) .. " / " .. tostring(sf.lines[1].cells.coverExpected.text))
+check(sf.lines[2].cells.gap.text == "+3  " .. L.statsCurrent and sf.lines[2].highlight:IsShown()
+    and not sf.lines[1].highlight:IsShown(), "fenetre : cible actuelle surlignee")
+check(not sf.lines[3].cells.gap:IsShown() and not sf.empty:IsShown(), "fenetre : lignes en trop masquees")
+P.combat = false; fire("PLAYER_REGEN_ENABLED"); tick()
+sf.reset.scripts.OnClick(sf.reset)
+check(db.stats == nil and printed[#printed] == L.statsReset and sf.empty:IsShown(), "fenetre : remise a zero")
+SlashCmdList.TITANGRADE("stats")
+check(not sf:IsShown(), "/tg stats referme la fenetre")
+P.target = nil
+
+-- Bouton de la minimap.
+local mb = ns.minimapButton
+check(mb and mb:IsShown() and mb.parent == Minimap, "bouton de la minimap affiche")
+local pt = mb.points[1]
+check(pt[1] == "CENTER" and math.abs(pt[4] + 56.57) < 0.1 and math.abs(pt[5] + 56.57) < 0.1,
+    "bouton a 225 degres, rayon 80 : " .. tostring(pt[4]) .. ", " .. tostring(pt[5]))
+mb.scripts.OnClick(mb, "LeftButton")
+check(ns.statsFrame:IsShown(), "clic gauche : fenetre des stats")
+mb.scripts.OnClick(mb, "LeftButton")
+check(not ns.statsFrame:IsShown(), "clic gauche encore : fenetre fermee")
+local n1 = #printed
+mb.scripts.OnClick(mb, "RightButton")
+check(opened or printed[#printed] == L.chatHelp, "clic droit : options")
+mb.scripts.OnEnter(mb)
+check(tooltipLines[1] == "TitanGrade" and tooltipLines[2] == L.minimapLeft and #tooltipLines == 4, "bulle d'aide du bouton")
+P.cursor = { 500, 480 }   -- au-dessus du centre : 90 degrés
+mb.scripts.OnDragStart(mb)
+mb.scripts.OnUpdate(mb, 0.1)
+check(db.minimapAngle == 90 and math.abs(mb.points[1][5] - 80) < 0.1, "glisser : angle 90 : " .. tostring(db.minimapAngle))
+mb.scripts.OnDragStop(mb)
+check(mb.scripts.OnUpdate == nil, "fin du glisser")
+ns.SetOption("showMinimap", false)
+check(not mb:IsShown(), "option : bouton masque")
+ns.SetOption("showMinimap", true)
+check(mb:IsShown(), "option : bouton revenu")
+
 -- Commandes.
 SlashCmdList.TITANGRADE("hide")
 check(not holder:IsShown() and db.hidden, "/tg hide")
@@ -573,7 +674,7 @@ check(ns.title.text == "vs boss niveau 55 (+3)", "auto : francais du client")
 
 if mode == "settings" then
     check(category and category.name == "TitanGrade", "categorie Options > AddOns")
-    check(#widgets == 9, "9 reglages Blizzard, trouve " .. #widgets)
+    check(#widgets == 11, "11 reglages Blizzard, trouve " .. #widgets)
     check(dropdowns.language and #dropdowns.language == 12 and dropdowns.language[1].value == "auto"
         and dropdowns.language[3].label == "Français", "menu des langues")
     local dropdown = dropdowns.profile

@@ -37,6 +37,9 @@ ns.DEFAULTS = {
     classicCaps = false, -- plafonds de toucher de Classic (sinon ceux du guide Forever)
     profile = "table",   -- table (barre + lignes), panel (lignes seules), hud
     language = "auto",   -- auto (langue du client) ou enUS, frFR…
+    showMeasured = true, -- barre et valeurs mesurées sur les coups reçus
+    showMinimap = true,  -- bouton autour de la minimap
+    minimapAngle = 225,  -- sa position, en degrés (0 = à droite, 90 = en haut)
 }
 
 -- Profils d'affichage : table d'attaque, panneau compact, HUD minimal.
@@ -46,6 +49,8 @@ ns.PROFILE_LABELS = { table = "profileTable", panel = "profilePanel", hud = "pro
 
 local PAD, BAR_H, ROW_H, GAUGE_H, GAP = 8, 16, 14, 8, 6
 local HUD_BAR_H, HUD_BIG, HUD_TEXT = 6, 26, 12
+local MBAR_H, HUD_MBAR_H, MEASURED_W = 5, 3, 34   -- barre mesurée, colonne grise
+local FEW_HITS = 50       -- en dessous, les stats mesurées sont grisées plus fort
 local MAX_BADGES = 4
 local SEPARATOR = { 0.30, 0.30, 0.33 }
 local THROTTLE = 0.2
@@ -68,6 +73,7 @@ local CLOSE = { 1.00, 0.67, 0.16 }
 local BAD = { 0.92, 0.27, 0.24 }
 local NEUTRAL = { 0.92, 0.92, 0.92 }
 local MUTED = { 0.60, 0.60, 0.60 }
+local DIM = { 0.42, 0.42, 0.42 }
 local TITLE = { 0.95, 0.89, 0.56 }
 local CLOSE_MARGIN = 10    -- en points de %, sous le plafond : orange
 
@@ -425,6 +431,39 @@ for i, key in ipairs(SEGMENTS) do
 end
 ns.segments = segments
 
+-- Barre mesurée : la table d'attaque telle que les coups reçus la montrent
+-- (statistiques par écart de niveau), fine, sous la barre calculée. Valeurs
+-- lisibles : de simples textures dont on calcule la largeur.
+local mbar = CreateFrame("Frame", nil, holder)
+mbar:SetHeight(MBAR_H)
+mbar:SetClipsChildren(true)
+local mbarBg = mbar:CreateTexture(nil, "BACKGROUND")
+mbarBg:SetAllPoints()
+mbarBg:SetTexture(WHITE)
+Color(mbarBg, COLORS.hit)
+mbar.parts = {}
+for i, key in ipairs(SEGMENTS) do
+    local t = mbar:CreateTexture(nil, "ARTWORK")
+    t:SetTexture(WHITE)
+    Color(t, COLORS[key])
+    t:Hide()
+    mbar.parts[i], mbar.parts[key] = t, t
+end
+ns.mbar = mbar
+
+-- Petit texte gris (valeurs mesurées).
+local function SmallFont(size)
+    local fs = holder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local path = (fs.GetFont and fs:GetFont()) or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+    fs:SetFont(path, size or 9, "")
+    fs:SetShadowColor(0, 0, 0, 1)
+    fs:SetShadowOffset(1, -1)
+    fs:SetJustifyH("RIGHT")
+    Color(fs, MUTED)
+    return fs
+end
+mbar.caption = SmallFont(8)
+
 -- Lignes de texte : un libellé à gauche, une valeur à droite.
 local rows = {}
 local function Row(key)
@@ -436,6 +475,9 @@ local function Row(key)
     return r
 end
 for _, key in ipairs({ "miss", "dodge", "parry", "block", "avoidance", "coverage", "crush", "crit" }) do Row(key) end
+-- Colonne grise du mesuré (profil table) et note sur l'évitement (panneau).
+for _, key in ipairs({ "avoidance", "coverage", "crush", "crit" }) do rows[key].measured = SmallFont(9) end
+rows.avoidance.note = SmallFont(8)
 for _, key in ipairs({ "miss", "dodge", "parry", "block" }) do
     local swatch = holder:CreateTexture(nil, "ARTWORK")
     swatch:SetTexture(WHITE)
@@ -529,9 +571,11 @@ local hud = {
     caption = HudFont(9),
     crush = HudFont(HUD_TEXT),
     crit = HudFont(HUD_TEXT),
+    measured = HudFont(11),
     badges = {},
 }
 Color(hud.caption, MUTED)
+Color(hud.measured, MUTED)
 for _, g in pairs(gauges) do g.hud = HudFont(HUD_TEXT) end
 hud.melee, hud.spell = gauges.melee.hud, gauges.spell.hud
 for i = 1, MAX_BADGES do
@@ -577,7 +621,17 @@ local function LayoutHud(width)
     bar:SetHeight(HUD_BAR_H)
     for _, sb in ipairs(segments) do sb:SetHeight(HUD_BAR_H) end
     Place(bar, "TOPLEFT", PAD, y)
-    y = y + HUD_BAR_H + GAP
+    y = y + HUD_BAR_H
+    if db.showMeasured ~= false then
+        mbar:SetShown(true)
+        mbar:SetHeight(HUD_MBAR_H)
+        Place(mbar, "TOPLEFT", PAD, y + 2)
+        y = y + 2 + HUD_MBAR_H
+        hud.measured:SetShown(true)
+        hud.measured:ClearAllPoints()
+        hud.measured:SetPoint("BOTTOMLEFT", hud.big, "BOTTOMRIGHT", 8, 3)
+    end
+    y = y + GAP
     Place(hud.crush, "TOPLEFT", PAD, y)
     Place(hud.crit, "TOPRIGHT", PAD + width, y)
     y = y + HUD_TEXT + 6
@@ -605,9 +659,13 @@ local function Layout()
     bar:SetWidth(width)
     for _, sb in ipairs(segments) do sb:SetWidth(width) end
     bar:SetShown(not isPanel)
+    mbar:SetWidth(width)
+    mbar.w = width
+    local measured = db.showMeasured ~= false
 
     -- Tout ce qui n'appartient qu'à un profil est d'abord masqué.
     ShowAll({ hud.big, hud.caption, hud.crush, hud.crit, hud.melee, hud.spell }, isHud)
+    ShowAll({ mbar, mbar.caption, hud.measured, rows.avoidance.note }, false)
     if not isHud then for _, b in ipairs(hud.badges) do b:Hide() end end
     ShowAll(separators, false)
     title:SetShown(not isHud)
@@ -615,6 +673,7 @@ local function Layout()
         r.label:SetShown(false)
         r.value:SetShown(false)
         if r.swatch then r.swatch:SetShown(false) end
+        if r.measured then r.measured:SetShown(false) end
     end
     for _, g in pairs(gauges) do
         ShowAll({ g.label, g.value, g.frame, g.missing }, false)
@@ -630,10 +689,22 @@ local function Layout()
         bar:SetHeight(BAR_H)
         for _, sb in ipairs(segments) do sb:SetHeight(BAR_H) end
         Place(bar, "TOPLEFT", PAD, y)
-        y = y + BAR_H + GAP
+        y = y + BAR_H
+        if measured then
+            mbar:SetShown(true)
+            mbar:SetHeight(MBAR_H)
+            Place(mbar, "TOPLEFT", PAD, y + 3)
+            y = y + 3 + MBAR_H
+            mbar.caption:SetShown(true)
+            Place(mbar.caption, "TOPRIGHT", PAD + width, y + 1)
+            y = y + 9
+        end
+        y = y + GAP
     else
         y = y + 2
     end
+    -- Profil table : colonne grise du mesuré à droite des valeurs.
+    local column = measured and not isPanel and MEASURED_W or 0
     local details = db.showDetails ~= false
     local order = { "miss", "dodge", "parry", "block", "avoidance", "coverage", "crush", "crit" }
     for _, key in ipairs(order) do
@@ -653,7 +724,16 @@ local function Layout()
             end
             local indent = r.swatch and 10 or 0
             Place(r.label, "TOPLEFT", PAD + indent, y)
-            Place(r.value, "TOPRIGHT", PAD + width, y)
+            Place(r.value, "TOPRIGHT", PAD + width - column, y)
+            if r.measured and column > 0 then
+                r.measured:SetShown(true)
+                Place(r.measured, "TOPRIGHT", PAD + width, y + 1)
+            end
+            if r.note and measured and isPanel then
+                r.note:SetShown(true)
+                r.note:ClearAllPoints()
+                r.note:SetPoint("RIGHT", r.value, "LEFT", -8, 0)
+            end
             if r.swatch then
                 r.swatch:SetShown(true)
                 Place(r.swatch, "TOPLEFT", PAD, y + 2)
@@ -809,6 +889,53 @@ local function PaintBadges(effects)
     end
 end
 
+-- Statistiques mesurées de l'écart de niveau courant (voir RecordHit) : la
+-- barre fine, la colonne grise, la note du panneau et le total gris du HUD.
+local function PaintMeasured(diff)
+    local b = type(db.stats) == "table" and db.stats[diff]
+    local n = type(b) == "table" and tonumber(b.n) or 0
+    local texts = { avoidance = "", coverage = "", crush = "", crit = "" }
+    if n > 0 then
+        local function rate(k) return (tonumber(b[k]) or 0) * 100 / n end
+        local x, width = 0, mbar.w or 0
+        for _, key in ipairs(SEGMENTS) do
+            local t = mbar.parts[key]
+            local w = width * rate(key) / 100
+            if x + w > width then w = width - x end
+            if w >= 0.5 then
+                t:ClearAllPoints()
+                t:SetPoint("TOPLEFT", mbar, "TOPLEFT", x, 0)
+                t:SetPoint("BOTTOMLEFT", mbar, "BOTTOMLEFT", x, 0)
+                t:SetWidth(w)
+                t:Show()
+                x = x + w
+            else
+                t:Hide()
+            end
+        end
+        local avoid = rate("miss") + rate("dodge") + rate("parry")
+        local cover = avoid + rate("block")
+        texts.avoidance, texts.coverage = Pct(avoid), Pct(cover)
+        texts.crush, texts.crit = Pct(rate("crush")), Pct(rate("crit"))
+        mbar.caption:SetFormattedText(L.statsMeasured, n)
+        rows.avoidance.note:SetFormattedText(L.statsMeasuredShort, Pct(avoid), n)
+        hud.measured:SetFormattedText(FMT_TOTAL, Pct(cover))
+    else
+        for _, t in ipairs(mbar.parts) do t:Hide() end
+        mbar.caption:SetText(L.statsNone)
+        rows.avoidance.note:SetText("")
+        hud.measured:SetText("")
+    end
+    local c = n < FEW_HITS and DIM or MUTED
+    for key, text in pairs(texts) do
+        rows[key].measured:SetText(text)
+        Color(rows[key].measured, c)
+    end
+    Color(mbar.caption, c)
+    Color(rows.avoidance.note, c)
+    Color(hud.measured, c)
+end
+
 local function Paint(s)
     local level, attacker = s.level, s.attacker
     if s.isTarget then
@@ -883,6 +1010,7 @@ local function Paint(s)
     hud.crit:SetFormattedText("%s %s %%", L.critShort, Pct(crit))
     Color(hud.crit, crit > 0 and BAD or GOOD)
     if Profile() == "hud" then PaintBadges(s.effects) end
+    if db.showMeasured ~= false then PaintMeasured(attacker - level) end
 
     local classic = db.classicCaps == true
     if db.showMelee ~= false then
@@ -950,6 +1078,7 @@ function ns.Refresh()
     ApplyBackground()
     Layout()
     ns.ApplyPosition()
+    if ns.UpdateMinimapButton then ns.UpdateMinimapButton() end
     Update()
 end
 
@@ -1039,7 +1168,338 @@ end)
 -- coupe hors déplacement pour ne pas bloquer la caméra ni les clics.
 holder:EnableMouse(false)
 
-holder:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+-- ---------------------------------------------------------------- minimap
+
+-- Bouton rond autour de la minimap, sans bibliothèque : clic gauche pour la
+-- fenêtre des stats, clic droit pour les options, glisser pour le déplacer
+-- autour de la minimap (angle gardé dans TitanGradeDB.minimapAngle).
+local MINIMAP_ICON = "Interface\\AddOns\\TitanGrade\\Icon"
+local minimapButton
+
+local function PlaceMinimapButton()
+    local b = minimapButton
+    local angle = math.rad(tonumber(db.minimapAngle) or ns.DEFAULTS.minimapAngle)
+    local radius = ((Minimap.GetWidth and Minimap:GetWidth()) or 140) / 2 + 10
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+end
+
+-- Angle du curseur autour du centre de la minimap, en degrés.
+local function CursorAngle()
+    local mx, my = Minimap:GetCenter()
+    local px, py = GetCursorPosition()
+    local scale = Minimap:GetEffectiveScale()
+    if not (mx and px and scale and scale > 0) then return nil end
+    local dx, dy = px / scale - mx, py / scale - my
+    local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
+    return math.deg(atan2(dy, dx)) % 360
+end
+
+local function BuildMinimapButton()
+    if minimapButton or not Minimap then return end
+    local b = CreateFrame("Button", "TitanGradeMinimapButton", Minimap)
+    b:SetSize(31, 31)
+    b:SetFrameStrata("MEDIUM")
+    if b.SetFrameLevel then b:SetFrameLevel(8) end
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:RegisterForDrag("LeftButton")
+    local back = b:CreateTexture(nil, "BACKGROUND")
+    back:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    back:SetSize(20, 20)
+    back:SetPoint("TOPLEFT", b, "TOPLEFT", 7, -5)
+    local icon = b:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(MINIMAP_ICON)
+    icon:SetSize(20, 20)
+    icon:SetPoint("TOPLEFT", b, "TOPLEFT", 7, -5)
+    if icon.SetMask then pcall(icon.SetMask, icon, "Interface\\CharacterFrame\\TempPortraitAlphaMask") end
+    b.icon = icon
+    local border = b:CreateTexture(nil, "OVERLAY")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT", b, "TOPLEFT")
+    if b.SetHighlightTexture then b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight") end
+    b:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            if not (ns.OpenOptions and ns.OpenOptions()) then print(L.chatHelp) end
+        else
+            ns.ToggleStats()
+        end
+    end)
+    b:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local angle = CursorAngle()
+            if angle then
+                db.minimapAngle = floor(angle + 0.5)
+                PlaceMinimapButton()
+            end
+        end)
+    end)
+    b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    b:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("TitanGrade")
+        GameTooltip:AddLine(L.minimapLeft, 1, 1, 1)
+        GameTooltip:AddLine(L.minimapRight, 1, 1, 1)
+        GameTooltip:AddLine(L.minimapDrag, 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    minimapButton = b
+    ns.minimapButton = b
+end
+
+function ns.UpdateMinimapButton()
+    if not db then return end
+    if db.showMinimap == false then
+        if minimapButton then minimapButton:Hide() end
+        return
+    end
+    BuildMinimapButton()
+    if not minimapButton then return end
+    minimapButton:Show()
+    PlaceMinimapButton()
+end
+
+-- ---------------------------------------------------------------- statistiques
+
+-- Coups de mêlée reçus, comptés par écart de niveau avec la cible (le monstre
+-- qui te frappe, s'il te cible) : UNIT_COMBAT donne l'issue en clair même en
+-- combat (raté, esquive, parade, blocage, critique, écrasement). On en tire
+-- l'évitement mesuré, comparé à celui que la fiche donne contre ce niveau.
+-- Stocké par personnage dans TitanGradeDB.stats[écart].
+local STAT_ACTIONS = { WOUND = true, MISS = true, DODGE = true, PARRY = true, BLOCK = true }
+local SCHOOL_PHYSICAL = 1
+
+local function RecordHit(action, flag, school)
+    if not (db and Plain(action) and STAT_ACTIONS[action]) then return end
+    if Plain(school) and type(school) == "number" and school ~= SCHOOL_PHYSICAL then return end
+    if not (Read(UnitExists, "target") and Read(UnitCanAttack, "player", "target")) then return end
+    local onMe = Read(UnitIsUnit, "targettarget", "player")
+    if Plain(onMe) and onMe == false then return end   -- la cible frappe quelqu'un d'autre
+    local level, tl = Read(UnitLevel, "player"), Read(UnitLevel, "target")
+    if not (Plain(level) and Plain(tl) and type(level) == "number" and type(tl) == "number") then return end
+    local diff = Calc.AttackerLevel(level, tl) - level
+    if type(db.stats) ~= "table" then db.stats = {} end
+    local b = db.stats[diff]
+    if type(b) ~= "table" then
+        b = { n = 0, miss = 0, dodge = 0, parry = 0, block = 0, crit = 0, crush = 0 }
+        db.stats[diff] = b
+    end
+    b.n = b.n + 1
+    if action == "MISS" then b.miss = b.miss + 1
+    elseif action == "DODGE" then b.dodge = b.dodge + 1
+    elseif action == "PARRY" then b.parry = b.parry + 1 end
+    local f = Plain(flag) and flag or nil
+    if action == "BLOCK" or f == "BLOCK" then b.block = b.block + 1 end
+    if f == "CRITICAL" then b.crit = b.crit + 1 elseif f == "CRUSHING" then b.crush = b.crush + 1 end
+    if ns.RefreshStats then ns.RefreshStats() end
+end
+ns.RecordHit = RecordHit
+
+-- Fenêtre des stats (/tg stats, bouton des options) : une ligne par écart de
+-- niveau, la cible actuelle surlignée, grisé sous FEW_HITS coups, et un bouton
+-- de remise à zéro avec confirmation. L'attendu vient de la dernière fiche
+-- lisible (hors combat).
+local STATS_COLS = {
+    { key = "gap", w = 86, left = true }, { key = "n", w = 46 }, { key = "miss", w = 52 },
+    { key = "dodge", w = 62 }, { key = "parry", w = 62 }, { key = "avoid", w = 72 },
+    { key = "expected", w = 66 }, { key = "block", w = 62 }, { key = "cover", w = 78 },
+    { key = "coverExpected", w = 66 }, { key = "crit", w = 46 }, { key = "crush", w = 54 },
+}
+local STATS_ROWS, STATS_ROW_H = 20, 16
+local statsFrame
+
+local function StatsHeaders()
+    return {
+        gap = L.statsGap, n = L.statsHits, miss = L.statsMiss, dodge = L.dodge, parry = L.parry,
+        avoid = L.avoidance, expected = L.statsExpected, block = L.block, cover = L.coverage,
+        coverExpected = L.statsExpected, crit = L.statsCrit, crush = L.statsCrush,
+    }
+end
+
+local function ResetStats()
+    if db then db.stats = nil end
+    print(L.statsReset)
+    if ns.RefreshStats then ns.RefreshStats() end
+end
+
+local function BuildStats()
+    local f = CreateFrame("Frame", "TitanGradeStatsFrame", UIParent)
+    f:SetFrameStrata("DIALOG")
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
+    local back = f:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints()
+    back:SetColorTexture(0.05, 0.05, 0.06, 0.94)
+    for j, corners in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
+                               { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local e = f:CreateTexture(nil, "BORDER")
+        e:SetTexture(WHITE)
+        e:SetVertexColor(0.35, 0.31, 0.24, 1)
+        e:SetPoint(corners[1])
+        e:SetPoint(corners[2])
+        if j <= 2 then e:SetHeight(1) else e:SetWidth(1) end
+    end
+    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -10)
+    Color(f.title, TITLE)
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", 2, 2)
+    f.close = close
+
+    local x, top = 12, 34
+    f.headers, f.colX = {}, {}
+    for i, col in ipairs(STATS_COLS) do
+        f.colX[i] = x
+        local h = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        Color(h, MUTED)
+        if col.left then
+            h:SetPoint("TOPLEFT", f, "TOPLEFT", x, -top)
+        else
+            h:SetPoint("TOPRIGHT", f, "TOPLEFT", x + col.w, -top)
+        end
+        f.headers[col.key] = h
+        x = x + col.w
+    end
+    f.width = x + 12
+    local line = f:CreateTexture(nil, "ARTWORK")
+    line:SetTexture(WHITE)
+    Color(line, SEPARATOR)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -(top + 14))
+    line:SetPoint("TOPRIGHT", f, "TOPLEFT", f.width - 12, -(top + 14))
+    f.lines = {}
+    for r = 1, STATS_ROWS do
+        local y = top + 18 + (r - 1) * STATS_ROW_H
+        local l = { cells = {} }
+        l.highlight = f:CreateTexture(nil, "ARTWORK")
+        l.highlight:SetColorTexture(0.25, 0.22, 0.12, 0.6)
+        l.highlight:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -(y - 2))
+        l.highlight:SetPoint("TOPRIGHT", f, "TOPLEFT", f.width - 8, -(y - 2))
+        l.highlight:SetHeight(STATS_ROW_H)
+        for i, col in ipairs(STATS_COLS) do
+            local c = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            if col.left then
+                c:SetPoint("TOPLEFT", f, "TOPLEFT", f.colX[i], -y)
+            else
+                c:SetPoint("TOPRIGHT", f, "TOPLEFT", f.colX[i] + col.w, -y)
+            end
+            l.cells[col.key] = c
+        end
+        f.lines[r] = l
+    end
+    f.empty = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.empty:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -(top + 20))
+    Color(f.empty, MUTED)
+    f.note = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.note:SetJustifyH("LEFT")
+    f.note:SetWidth(f.width - 170)
+    Color(f.note, MUTED)
+    f.reset = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    f.reset:SetSize(140, 22)
+    f.reset:SetScript("OnClick", function()
+        if StaticPopup_Show and StaticPopupDialogs then
+            StaticPopupDialogs.TITANGRADE_RESET_STATS = {
+                text = L.statsConfirm, button1 = YES or "OK", button2 = NO or CANCEL or "Cancel",
+                OnAccept = ResetStats, timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+            }
+            StaticPopup_Show("TITANGRADE_RESET_STATS")
+        else
+            ResetStats()
+        end
+    end)
+    f.top = top
+    f:Hide()
+    if UISpecialFrames then table.insert(UISpecialFrames, "TitanGradeStatsFrame") end   -- Échap la ferme
+    f:SetScript("OnShow", function() ns.RefreshStats() end)
+    statsFrame = f
+    ns.statsFrame = f
+end
+
+function ns.RefreshStats()
+    local f = statsFrame
+    if not (f and f:IsShown() and db) then return end
+    f.title:SetText(L.statsTitle)
+    local headers = StatsHeaders()
+    for key, h in pairs(f.headers) do h:SetText(headers[key]) end
+    f.reset:SetText(L.statsResetButton)
+    f.note:SetText(L.statsNote)
+    local keys = {}
+    for diff, b in pairs(type(db.stats) == "table" and db.stats or {}) do
+        if type(diff) == "number" and type(b) == "table" and (tonumber(b.n) or 0) > 0 then keys[#keys + 1] = diff end
+    end
+    table.sort(keys)
+    while #keys > STATS_ROWS do table.remove(keys, 1) end   -- garde les écarts les plus hauts
+    local level = Read(UnitLevel, "player") or 1
+    local current = Opponent(level) - level
+    for r, l in ipairs(f.lines) do
+        local diff = keys[r]
+        local b = diff and db.stats[diff]
+        l.highlight:SetShown(diff ~= nil and diff == current)
+        for _, c in pairs(l.cells) do c:SetShown(diff ~= nil) end
+        if b then
+            local function rate(k) return (tonumber(b[k]) or 0) * 100 / b.n end
+            local few = b.n < FEW_HITS
+            local plain = few and DIM or NEUTRAL
+            local avoid = rate("miss") + rate("dodge") + rate("parry")
+            local cover = avoid + rate("block")
+            local expected, coverExpected
+            if before then
+                local t = Calc.Table(level, cache.defense or level * 5, level + diff,
+                    before.dodge, before.parry, before.block)
+                expected, coverExpected = t.avoidance, t.coverage
+            end
+            local label = diff > 0 and "+" .. diff or tostring(diff)
+            if diff == current then label = label .. "  " .. L.statsCurrent end
+            local cells = l.cells
+            cells.gap:SetText(label)
+            cells.n:SetText(tostring(b.n))
+            cells.miss:SetText(Pct(rate("miss")))
+            cells.dodge:SetText(Pct(rate("dodge")))
+            cells.parry:SetText(Pct(rate("parry")))
+            cells.avoid:SetText(Pct(avoid) .. " %")
+            cells.expected:SetText(expected and Pct(expected) .. " %" or "?")
+            cells.block:SetText(Pct(rate("block")))
+            cells.cover:SetText(Pct(cover) .. " %")
+            cells.coverExpected:SetText(coverExpected and Pct(coverExpected) .. " %" or "?")
+            cells.crit:SetText(Pct(rate("crit")))
+            cells.crush:SetText(Pct(rate("crush")))
+            for key, c in pairs(cells) do Color(c, plain) end
+            Color(cells.gap, diff == current and TITLE or plain)
+            Color(cells.expected, MUTED)
+            Color(cells.coverExpected, MUTED)
+            if not few and expected then Color(cells.avoid, avoid >= expected and GOOD or CLOSE) end
+            if not few and coverExpected then Color(cells.cover, cover >= coverExpected and GOOD or CLOSE) end
+        end
+    end
+    f.empty:SetShown(#keys == 0)
+    f.empty:SetText(L.statsEmpty)
+    local y = f.top + 18 + math.max(#keys, 1) * STATS_ROW_H + 10
+    f.note:ClearAllPoints()
+    f.note:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -y)
+    f.reset:ClearAllPoints()
+    f.reset:SetPoint("TOPRIGHT", f, "TOPLEFT", f.width - 12, -y)
+    f:SetSize(f.width, y + 40)
+end
+
+-- Ouvre ou ferme la fenêtre (show = true : toujours l'ouvrir).
+function ns.ToggleStats(show)
+    if not statsFrame then BuildStats() end
+    if show or not statsFrame:IsShown() then
+        statsFrame:Show()
+        ns.RefreshStats()
+    else
+        statsFrame:Hide()
+    end
+end
+
+holder:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, _, arg5)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
         TitanGradeDB = TitanGradeDB or {}
@@ -1080,9 +1540,13 @@ holder:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         return
     end
     if event == "UNIT_COMBAT" then
-        if arg1 == "player" then OnHit(arg2, arg3) end   -- unité, action, drapeau
+        if arg1 == "player" then   -- unité, action, drapeau, montant, école
+            OnHit(arg2, arg3)
+            RecordHit(arg2, arg3, arg5)
+        end
         return
     end
+    if event == "PLAYER_TARGET_CHANGED" and ns.RefreshStats then ns.RefreshStats() end
     if event == "PLAYER_REGEN_DISABLED" then
         inCombat = true
         if ns.debugOn() then ns.DebugLog("début du combat") end
@@ -1274,6 +1738,12 @@ SlashCmdList.TITANGRADE = function(msg)
         end
         ns.SetOption("profile", wanted)
         print(L.chatProfile:format(L[ns.PROFILE_LABELS[wanted]]))
+    elseif cmd == "stats" then
+        if (msg or ""):lower():match("^%s*%S+%s+reset") then
+            ResetStats()
+        else
+            ns.ToggleStats()
+        end
     elseif cmd == "debug" then
         Debug((msg or ""):lower():match("^%s*%S+%s+(%S+)"))
     elseif cmd == "show" or cmd == "hide" then

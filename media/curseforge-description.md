@@ -12,8 +12,10 @@ TitanGrade shows how a boss (or your target) hits you: miss, dodge, parry, block
 - **Hit caps:** melee hit against its cap (from your weapon skill) and spell hit against its cap. Forever guide caps by default (8 % melee, 17 % spells against a boss), Classic caps as an option.
 - **Three display profiles:** attack table (bar, details and hit gauges), compact panel (the lines only, with the hit you are missing), minimal HUD (coverage in big, no background, with badges for your active defensive effects).
 - **Options page** in Options → AddOns: profile, language, size, width, opacity, lines, hit caps, position.
+- **Minimap button:** left-click for the statistics window, right-click for the options (can be hidden).
 - **Easy to move:** hold Ctrl and drag the panel, at any time, even in combat.
 - **11 languages:** English, French, German, Spanish (EU and Latin America), Italian, Brazilian Portuguese, Russian, Korean, Simplified and Traditional Chinese. Picked from your client, or forced in the options.
+- **Measured statistics:** every hit you take is counted by target level; a thin bar and grey values show what really happens next to the computed table, and a window lists it all by level.
 - **Lightweight:** no libraries, no dependencies, settings saved per character.
 
 ## Commands
@@ -24,6 +26,7 @@ TitanGrade shows how a boss (or your target) hits you: miss, dodge, parry, block
 | `/tg profile [table\|panel\|hud]` | Change the display profile (no name: next one) |
 | `/tg move` | Show the panel on a blue background to place it, right-click or Confirm to lock |
 | `/tg reset` | Back to the original position |
+| `/tg stats` | Statistics window: avoidance measured from the hits you took, by target level, against the expected one, with a Reset button |
 | `/tg show`, `/tg hide` | Show or hide the panel |
 
 ## In combat

@@ -70,6 +70,25 @@ the fight.
 `/tg profile [table|panel|hud]` (no name: next profile).
 Hold **Ctrl** and drag the panel to move it at any time, even in combat.
 
+The **minimap button** opens the statistics window (left-click) or the options (right-click);
+drag it to move it around the minimap. The "Minimap button" option hides it.
+
+**Measured statistics.** The game still tells addons the outcome of each hit you take in
+combat (miss, dodge, parry, block, crit, crushing), so TitanGrade counts them by level gap
+with your target. Hits count when your hostile target is the one attacking you; spells and
+hits from other monsters are left out. The attack table profile shows the measured table as
+a thin bar under the computed one, and the measured avoidance, coverage, crushing blows and
+crits in grey on the right; the compact panel shows the measured avoidance next to its line;
+the HUD adds a second thin bar and the measured coverage in grey. Values stay dark grey under
+50 hits. The "Measured statistics" option hides all of it.
+
+`/tg stats` (or the button in the options) opens the statistics window: one line per level
+gap, with the measured avoidance and coverage next to the expected ones from your character
+sheet, the
+current target highlighted, and a Reset button. `/tg stats reset` clears them too (saved per
+character). `/tg debug` logs what the addon can read of your buffs and hits, also into the
+SavedVariables, for bug reports.
+
 ## Tests
 
 `tests/run.sh`: Lua 5.1 syntax, formulas, languages and a simulation of the Forever API with

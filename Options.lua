@@ -75,6 +75,8 @@ function ns.BuildOptions()
     Checkbox("showDetails", L.showDetails, L.showDetailsTip)
     Checkbox("showMelee", L.showMelee, L.showMeleeTip)
     Checkbox("showSpell", L.showSpell, L.showSpellTip)
+    Checkbox("showMeasured", L.showMeasured, L.showMeasuredTip)
+    Button(L.statsOpen, L.statsOpenButton, function() ns.ToggleStats(true) end, L.statsOpenTip)
 
     Header(L.headerRules)
     Checkbox("classicCaps", L.classicCaps, L.classicCapsTip)
@@ -95,6 +97,7 @@ function ns.BuildOptions()
         print(L.chatMoving)
     end, L.moveTip)
     Button(L.resetPos, L.reset, ns.ResetPosition, L.resetPosTip)
+    Checkbox("showMinimap", L.showMinimap, L.showMinimapTip)
 
     function ns.SetOption(key, value)
         if settings[key] then
