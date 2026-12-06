@@ -37,8 +37,20 @@ compared. Defense, weapon skill (`C_SkillInfo`) and the target's level stay read
 Each segment of the bar is a status bar: `SetValue` accepts a secret value and the level
 gap is applied through the (readable) `SetMinMaxValues` range. Each segment is anchored to
 the end of the previous one, inside a frame that clips at 100 %, so crits and crushing
-blows pushed off the table disappear from the bar by themselves. Only the totals (avoidance, coverage,
-hit with ratings) show `–` in combat.
+blows pushed off the table disappear from the bar by themselves.
+
+The totals (avoidance, coverage) cannot be added up in combat, so they are estimated and
+shown with a `~`: TitanGrade starts from your character sheet just before the fight, then
+adds or removes the bonus of the known effects that appear or fade (Holy Shield and Shield
+Block +30 % and +75 % block, Evasion +50 % dodge). Buffs are hidden too in combat, so it
+follows your casts instead (the spell cast event stays readable) and counts each effect for
+its duration (10, 5 and 15 s) or until its charges are used up: each block you take uses
+one (Holy Shield has 4, Shield Block 1), and blocks still show in the hits you take. The
+buffs that were up when the fight started count until their end time or their remaining
+charges. The totals show `–` after using a trinket during the fight, since its bonus is
+unknown. Hit is
+shown live when your hit rating is zero, otherwise as `~` with its value from just before
+the fight.
 
 ## Formulas (Classic 1.12)
 

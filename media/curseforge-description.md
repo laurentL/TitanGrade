@@ -28,7 +28,7 @@ TitanGrade shows how a boss (or your target) hits you: miss, dodge, parry, block
 
 ## In combat
 
-Forever turns the stats into "secret values" during fights: addons can show them but cannot add them up. The bar and each line stay live; only the totals (total avoidance, coverage, and the HUD's big number) show "–" until the fight ends.
+Forever turns the stats into "secret values" during fights: addons can show them but cannot add them up. The bar and each line stay live. The totals (total avoidance, coverage, and the HUD's big number) are estimated and marked "~": your character sheet from just before the fight, plus or minus Holy Shield, Shield Block and Evasion as you cast them and they fade (Holy Shield ends at its 4th block). They show "–" if you use a trinket during the fight (its bonus is unknown).
 
 ## Formulas
 

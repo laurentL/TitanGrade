@@ -29,7 +29,7 @@ local P = {
 local function stat(v) if P.combat then return secret(v) end return v end
 
 GetLocale = function() return "frFR" end
-GetTime = function() return 0 end
+GetTime = function() return P.time or 0 end
 C_Timer = { After = function() end }
 UnitLevel = function(u)
     if u == "player" then return P.level end
@@ -58,8 +58,8 @@ C_Item = {
     end,
     GetItemSpell = function(id) if id == 5555 then return "Peau de pierre", 9999 end end,
 }
--- Auras du joueur : P.auras = { { spellId, name }, ... } ; secrètes en combat
--- si P.aurasSecret.
+-- Auras du joueur : P.auras = { { spellId, name, expirationTime, applications }, ... } ;
+-- secrètes en combat si P.aurasSecret (cas de Forever).
 local SPELL_NAMES = { [20925] = "Bouclier sacré", [20927] = "Bouclier sacré", [20928] = "Bouclier sacré",
     [2565] = "Maîtrise du blocage", [5277] = "Évasion" }
 C_Spell = { GetSpellName = function(id) return SPELL_NAMES[id] end }
@@ -68,8 +68,13 @@ C_UnitAuras = { GetAuraDataByIndex = function(unit, i, filter)
     local a = (P.auras or {})[i]
     if not a then return nil end
     if P.combat and P.aurasSecret then return { spellId = secret(a[1]), name = secret(a[2]) } end
-    return { spellId = a[1], name = a[2] }
+    return { spellId = a[1], name = a[2], expirationTime = a[3] or 0, applications = a[4] or 0 }
 end }
+GetCurrentCombatTextEventInfo = function() return "Redoute" end
+COMBATLOG = { GetNumMessages = function() return 2 end,
+    GetMessageInfo = function(_, i) return i == 2 and "Vous gagnez Redoute." or "?" end }
+C_CVar = { GetCVar = function(name) return name == "floatingCombatTextAuras_v2" and "0" or "1" end }
+C_Secrets = { ShouldAurasBeSecret = function() return P.combat and P.aurasSecret == true end }
 -- Défense et compétence d'arme restent lisibles en combat (vérifié en jeu).
 C_SkillInfo = { GetSkillLineInfoByID = function(id)
     if id == 95 then return { rank = P.defRank, modifier = P.defMod, maxRank = 260, tempPoints = 0 } end
@@ -136,6 +141,7 @@ local function frame(kind, name, parent, template)
     function f:EnableMouse(on) self.mouse = on and true or false end
     function f:IsMouseEnabled() return self.mouse == true end
     function f:RegisterEvent(ev) self.events[ev] = true end
+    function f:RegisterUnitEvent(ev, unit) self.events[ev] = unit end
     function f:UnregisterEvent(ev) self.events[ev] = nil end
     function f:CreateTexture() local t = region("Texture"); textures[#textures + 1] = t; return t end
     function f:CreateFontString(_, _, template)
@@ -305,10 +311,55 @@ check(near(v.miss, 6.4 - 0.2), "barre en combat : rate lisible")
 check(near(v.crit, 5 + (265 - 295) * 0.04 > 0 and 3.8 or 0), "critique contre 53 : 3,8 %, " .. v.crit)
 check(near(v.crush, 0), "pas d'ecrasement contre +1")
 check(rows.dodge.value.text == "6.0 %", "esquive secrete affichee : " .. tostring(rows.dodge.value.text))
-check(rows.coverage.value.text == "– / 100.8 %", "couverture cachee en combat : " .. tostring(rows.coverage.value.text))
-check(rows.avoidance.value.text == "– %", "evitement cache en combat : " .. tostring(rows.avoidance.value.text))
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "couverture estimee en combat : " .. tostring(rows.coverage.value.text))
+check(rows.avoidance.value.text == "~ 17.9 %", "evitement estime en combat : " .. tostring(rows.avoidance.value.text))
 check(gauges.melee.value.text == "3.0 / 5.6 %", "toucher melee secret : " .. tostring(gauges.melee.value.text))
 check(near(gauges.melee.modifier:Fill(), 3 / 10), "jauge melee en combat")
+
+-- 3b. Bouclier sacré lancé en combat : +30 % de blocage ajoutés à l'estimation.
+P.auras = { { 20927, "Bouclier sacré" } }; P.block = 68; tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "Bouclier sacre en combat : " .. tostring(rows.coverage.value.text))
+check(rows.avoidance.value.text == "~ 17.9 %", "Bouclier sacre : evitement inchange")
+-- Bijou utilisé en combat : bonus inconnu, plus d'estimation.
+P.auras = { { 20927, "Bouclier sacré" }, { 9999, "Peau de pierre" } }; tick()
+check(rows.coverage.value.text == "– / 100.8 %", "bijou en combat : total masque : " .. tostring(rows.coverage.value.text))
+-- Auras secrètes (Forever) : on suit les sorts lancés et leur durée.
+P.auras = nil; P.block = 38; P.aurasSecret = true; P.time = 100; tick()
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "auras secretes, aucun sort : fiche d'avant")
+check(holder.events.UNIT_SPELLCAST_SUCCEEDED == "player", "ecoute des sorts du joueur")
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", 20928); tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "Bouclier sacre lance, auras secretes : " .. tostring(rows.coverage.value.text))
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-2", 1126); tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "sort sans rapport ignore")
+P.time = 109.5; tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "Bouclier sacre encore actif a 9,5 s")
+P.time = 110.5; tick()
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "Bouclier sacre fini apres 10 s : " .. tostring(rows.coverage.value.text))
+-- Charges : chaque blocage en consomme une, le Bouclier finit à la 4e.
+fire("UNIT_COMBAT", "player", "BLOCK", "BLOCK", secret(50)); P.time = 111   -- avant le sort : ignoré
+check(holder.events.UNIT_COMBAT == "player", "ecoute des coups recus")
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-HS", 20928); tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "Bouclier sacre relance")
+P.time = 112; fire("UNIT_COMBAT", "player", "BLOCK", "BLOCK", secret(50))
+P.time = 113; fire("UNIT_COMBAT", "player", "WOUND", "", secret(300))
+P.time = 114; fire("UNIT_COMBAT", "player", "WOUND", "BLOCK", secret(200))   -- blocage partiel
+P.time = 115; fire("UNIT_COMBAT", "player", "PARRY", "", secret(0))
+P.time = 116; fire("UNIT_COMBAT", "player", "BLOCK", secret("BLOCK"), secret(50)); tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "3 blocages : encore une charge : " .. tostring(rows.coverage.value.text))
+P.time = 117; fire("UNIT_COMBAT", "player", "BLOCK", "BLOCK", secret(50)); tick()
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "4e blocage : Bouclier sacre fini avant 10 s : " .. tostring(rows.coverage.value.text))
+-- Maîtrise du blocage : une seule charge.
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-SB", 2565); tick()
+check(rows.coverage.value.text == "~ 130.9 / 100.8 %", "Maitrise du blocage : +75 % : " .. tostring(rows.coverage.value.text))
+P.time = 118; fire("UNIT_COMBAT", "player", "BLOCK", "BLOCK", secret(50)); tick()
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "Maitrise du blocage finie au 1er blocage")
+P.time = 119
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3", 5277); tick()
+check(rows.coverage.value.text == "~ 105.9 / 100.8 %", "Evasion : +50 % d'esquive : " .. tostring(rows.coverage.value.text))
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-4", 9999); tick()
+check(rows.coverage.value.text == "– / 100.8 %", "bijou lance en combat : total masque")
+check(rows.avoidance.value.text == "– %", "bijou lance en combat : evitement masque")
+P.aurasSecret = nil
 
 -- 4. Cible « ?? » : boss.
 P.target = { level = -1, enemy = true }; fire("PLAYER_TARGET_CHANGED")
@@ -331,6 +382,74 @@ P.combat = false; P.target = { level = 53, enemy = true }
 fire("PLAYER_REGEN_ENABLED"); tick()
 check(ns.title.text == "vs boss niveau 55 (+3)", "hors combat : boss meme avec une cible")
 check(rows.coverage.value.text == "55.9 / 102.4 %", "couverture revenue")
+
+-- 8. Bouclier sacré lancé avant le combat, fini pendant : on retire ses 30 %
+-- (auras lisibles en combat, puis secrètes comme sur Forever).
+P.auras = { { 20927, "Bouclier sacré" } }; P.block = 68; tick()
+check(rows.coverage.value.text == "85.9 / 102.4 %", "Bouclier sacre hors combat")
+P.combat = true; fire("PLAYER_REGEN_DISABLED"); tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "Bouclier sacre toujours la : " .. tostring(rows.coverage.value.text))
+P.auras = nil; P.block = 38; tick()
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "Bouclier sacre fini en combat : " .. tostring(rows.coverage.value.text))
+P.combat = false; fire("PLAYER_REGEN_ENABLED"); tick()
+check(rows.coverage.value.text == "55.9 / 102.4 %", "apres le combat : valeur exacte")
+P.time = 200; P.auras = { { 20928, "Bouclier sacré", 207, 2 } }; P.block = 68; tick()
+P.combat = true; P.aurasSecret = true; fire("PLAYER_REGEN_DISABLED"); P.time = 205; tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "Bouclier sacre d'avant le combat, auras secretes : " .. tostring(rows.coverage.value.text))
+fire("UNIT_COMBAT", "player", "BLOCK", "BLOCK", secret(50)); tick()
+check(rows.coverage.value.text == "~ 85.9 / 100.8 %", "Bouclier d'avant le combat : 1 charge sur 2 consommee")
+P.time = 205.5; fire("UNIT_COMBAT", "player", "BLOCK", "BLOCK", secret(50)); tick()
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "Bouclier d'avant le combat : 2 charges restantes consommees : " .. tostring(rows.coverage.value.text))
+P.time = 206
+P.time = 207.5; P.auras = nil; P.block = 38; tick()
+check(rows.coverage.value.text == "~ 55.9 / 100.8 %", "fin notee hors combat depassee : " .. tostring(rows.coverage.value.text))
+P.combat = false; P.aurasSecret = nil; P.time = 210; fire("PLAYER_REGEN_ENABLED"); tick()
+
+-- 9. Score de toucher non nul (2,2 % sur Forever) : total estimé en combat.
+P.rating = 2.2; tick()
+check(gauges.melee.value.text == "5.2 / 8.2 %", "toucher avec score : " .. tostring(gauges.melee.value.text))
+P.combat = true; fire("PLAYER_REGEN_DISABLED"); tick()
+check(gauges.melee.value.text == "~ 5.2 / 5.6 %", "toucher melee estime : " .. tostring(gauges.melee.value.text))
+check(gauges.spell.value.text == "~ 4.2 / 5.0 %", "toucher sorts estime : " .. tostring(gauges.spell.value.text))
+check(near(gauges.melee.rating:Fill(), 2.2 / 10), "jauge : score d'avant le combat")
+check(gauges.melee.missing.text == "~ manque 0.4 %", "manque estime : " .. tostring(gauges.melee.missing.text))
+P.combat = false; P.rating = 0; fire("PLAYER_REGEN_ENABLED"); tick()
+
+-- /tg debug : sondes sans erreur, hors combat puis auras secrètes en combat.
+local n0 = #printed
+SlashCmdList.TITANGRADE("debug")
+check(#printed - n0 == 11 and printed[n0 + 3]:find("table (instance", 1, true) == nil
+    and printed[#printed]:find("activé", 1, true), "/tg debug : " .. tostring(printed[n0 + 1]))
+check(printed[n0 + 6]:find("nombre de buffs : 0", 1, true), "/tg debug : comptage " .. tostring(printed[n0 + 6]))
+check(type(db.debugLog) == "table" and #db.debugLog == 11 and db.debugLog[1]:find("combat : false", 1, true),
+    "/tg debug : journal sauve : " .. tostring(db.debugLog and db.debugLog[1]))
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-D", 20928)
+check(db.debugLog[#db.debugLog]:find("sort lancé : 20928", 1, true), "/tg debug : sort note")
+local dbg
+for _, f in ipairs(frames) do if f.events.UNIT_COMBAT == "player" then dbg = f end end
+check(dbg ~= nil, "/tg debug : ecoute des coups recus")
+if dbg then
+    dbg.scripts.OnEvent(dbg, "UNIT_COMBAT", "player", "WOUND", secret("BLOCK"), 120)
+    check(db.debugLog[#db.debugLog]:find("action WOUND, drapeau secret, montant 120", 1, true),
+        "/tg debug : coup recu note : " .. tostring(db.debugLog[#db.debugLog]))
+    dbg.scripts.OnEvent(dbg, "COMBAT_TEXT_UPDATE", "SPELL_AURA_START")
+    check(db.debugLog[#db.debugLog]:find("texte de combat : SPELL_AURA_START | Redoute, nil", 1, true),
+        "/tg debug : texte de combat : " .. tostring(db.debugLog[#db.debugLog]))
+    local before = #db.debugLog
+    dbg.scripts.OnEvent(dbg, "COMBAT_TEXT_UPDATE", "DAMAGE")
+    check(#db.debugLog == before, "/tg debug : texte de combat sans rapport ignore")
+    dbg.scripts.OnEvent(dbg, "CHAT_MSG_SPELL_SELF_BUFF", "Vous gagnez Redoute.")
+    check(db.debugLog[#db.debugLog]:find("Vous gagnez Redoute.", 1, true), "/tg debug : message du chat")
+    dbg.scripts.OnEvent(dbg, "UNIT_AURA", "player", { addedAuras = secret({}) })
+    check(db.debugLog[#db.debugLog - 1]:find("onglet journal : Vous gagnez Redoute.", 1, true),
+        "/tg debug : onglet journal : " .. tostring(db.debugLog[#db.debugLog - 1]))
+    dbg.scripts.OnEvent(dbg, "UNIT_AURA", "player", { updatedAuraInstanceIDs = { 7 } })
+    check(db.debugLog[#db.debugLog]:find("buff modifié : 7", 1, true), "/tg debug : buff modifie")
+end
+SlashCmdList.TITANGRADE("debug off")
+check(printed[#printed]:find("coupé", 1, true) and not ns.holder.events.UNIT_AURA, "/tg debug off : suivi coupe")
+SlashCmdList.TITANGRADE("debug clear")
+check(db.debugLog == nil, "/tg debug clear")
 
 -- Commandes.
 SlashCmdList.TITANGRADE("hide")
@@ -406,13 +525,18 @@ check(hud.badges[1]:IsShown() and hud.badges[1].text.text == "Bouclier sacré", 
 check(hud.badges[2]:IsShown() and hud.badges[2].text.text == "Peau de pierre", "pastille du bijou")
 check(not hud.badges[3]:IsShown(), "pas de pastille pour un buff sans rapport")
 
--- HUD en combat : total masqué, barre et toucher vivants ; auras secrètes = pas de pastille.
+-- HUD en combat : total estimé, barre et toucher vivants ; auras secrètes = pastilles
+-- des effets d'avant le combat et des sorts lancés.
 P.combat = true; P.aurasSecret = true; P.target = { level = 53, enemy = true }
 fire("PLAYER_REGEN_DISABLED"); tick()
-check(hud.big.text == "– %", "HUD en combat : total masque : " .. tostring(hud.big.text))
+check(hud.big.text == "~ 55.9 %", "HUD en combat : total estime : " .. tostring(hud.big.text))
 check(hud.caption.text == "COUVERTURE vs +1", "HUD en combat : contre la cible")
 check(hud.melee.text:find("3.0 / 5.6 %", 1, true), "HUD en combat : toucher secret affiche")
-check(not hud.badges[1]:IsShown(), "HUD en combat : auras secretes, pas de pastille")
+check(hud.badges[1]:IsShown() and hud.badges[1].text.text == "Bouclier sacré"
+    and hud.badges[2].text.text == "Peau de pierre", "HUD en combat : pastilles des effets d'avant le combat")
+P.auras = nil; fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-5", 5277); tick()
+check(hud.badges[3]:IsShown() and hud.badges[3].text.text == "Évasion", "HUD en combat : pastille d'un sort lance : " .. tostring(hud.badges[3].text.text))
+check(hud.big.text == "~ 105.9 %", "HUD en combat : Evasion comptee : " .. tostring(hud.big.text))
 v = visible()
 check(near(v.block, 37.8), "HUD en combat : barre juste")
 P.combat = false; P.aurasSecret = nil; P.auras = nil

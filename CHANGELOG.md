@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- Total avoidance and coverage are now estimated in combat (shown with `~`): the character sheet from just before the fight, plus or minus Holy Shield, Shield Block and Evasion when you cast them or they fade (followed through your casts, as buffs are hidden in combat). Holy Shield ends at its 4th block, Shield Block at its first. Still `–` after using a trinket in combat.
+- HUD badges stay in combat, from the same casts.
+- `/tg debug`: what the addon can read of your buffs and hits, also saved in the SavedVariables for bug reports.
+- Hit in combat with hit rating: shown as `~` with its value from just before the fight, instead of `–`.
+- The hit gauges start after the longest label, so "Toucher mêlée" no longer overlaps its gauge.
+
 ## 0.1.0
 - First version.
 - Attack table bar of the boss (out of combat) or your target (in combat): miss, dodge, parry, block, crit, crushing blow, normal hit. Works in combat with secret values: crit and crushing blows leave the bar once your coverage reaches 100 %.

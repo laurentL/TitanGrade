@@ -15,7 +15,12 @@
 -- segment s'ancre au bout du remplissage du précédent, dans un cadre qui coupe
 -- tout ce qui dépasse 100 % : le critique et l'écrasement poussés hors de la
 -- table disparaissent d'eux-mêmes. Les textes passent par SetFormattedText,
--- qui accepte aussi les valeurs secrètes ; seuls les totaux affichent « – ».
+-- qui accepte aussi les valeurs secrètes. Les totaux, eux, sont estimés en
+-- combat (« ~ ») à partir de la fiche d'avant le combat et des effets connus
+-- (Bouclier sacré…) : les auras étant secrètes en combat, on suit les sorts
+-- lancés (UNIT_SPELLCAST_SUCCEEDED reste lisible), leur durée et leurs charges
+-- (les blocages de UNIT_COMBAT restent lisibles). S'ils ne peuvent pas l'être
+-- (bijou utilisé), ils affichent « – ».
 
 local ADDON, ns = ...
 local L = ns.L
@@ -71,7 +76,8 @@ local FMT_PAIR = "%s / %s %%"
 local FMT_HIDDEN = "– / %s %%"      -- somme secrète en combat
 local FMT_SECRET = "%.1f / %s %%"   -- bonus en % secret, plafond lisible
 local FMT_TOTAL = "%s %%"
-local FMT_TOTAL_HIDDEN = "– %"     -- somme secrète en combat
+local FMT_TOTAL_HIDDEN = "– %"     -- somme secrète en combat, sans estimation
+local FMT_ESTIMATE = "~ "           -- devant un total estimé en combat
 
 local SEGMENTS = { "miss", "dodge", "parry", "block", "crit", "crush" }
 local SECRET_SEGMENTS = { dodge = true, parry = true, block = true }
@@ -93,7 +99,7 @@ end
 -- ---------------------------------------------------------------- lecture
 
 -- Dernières valeurs lisibles, pour le cas où une lecture deviendrait secrète.
-local cache = { defense = nil, weapon = nil, meleeRating = 0, spellRating = 0 }
+local cache = { defense = nil, weapon = nil, meleeRating = 0, spellRating = 0, meleeTotal = nil, spellTotal = nil }
 
 local function SkillLine(id)
     if not (C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID) then return nil end
@@ -136,23 +142,33 @@ local function Opponent(level)
 end
 
 -- Toucher : bonus des scores + bonus en % de l'équipement. En combat, les deux
--- peuvent être secrets ; le score est appris hors combat (0 sur Forever).
+-- sont secrets ; le score et le total sont appris hors combat (cache.meleeRating,
+-- cache.meleeTotal…) pour estimer le total en combat.
 local function Hit(cr, modifierFn, key)
     local rating = Read(GetCombatRatingBonus, cr) or 0
     local modifier = Read(modifierFn) or 0
-    if Plain(rating) then cache[key] = rating else rating = nil end
+    if Plain(rating) then cache[key .. "Rating"] = rating else rating = nil end
+    if rating and Plain(modifier) then cache[key .. "Total"] = rating + modifier end
     return rating, modifier
 end
 
--- Effets actifs qui changent l'avoidance, pour les pastilles du HUD : quelques
--- sorts de classe connus et le sort « Utiliser » des deux bijoux portés. Les
--- valeurs affichées les comptent déjà ; les pastilles disent seulement
--- pourquoi elles bougent. Si les auras deviennent secrètes, pas de pastille.
+-- Effets actifs qui changent l'avoidance : quelques sorts de classe connus,
+-- avec leur bonus, leur durée et leurs charges (règles Classic 1.12 : chaque
+-- blocage consomme une charge), et le sort « Utiliser » des deux bijoux
+-- portés, dont le bonus et la durée sont inconnus. Hors combat,
+-- les valeurs du jeu les comptent déjà ; en combat, ils servent à estimer les
+-- totaux (voir Estimate) et donnent les pastilles du HUD.
 local EFFECT_SPELLS = {
-    [20925] = "block", [20927] = "block", [20928] = "block", -- Bouclier sacré
-    [2565] = "block",                                        -- Maîtrise du blocage
-    [5277] = "dodge",                                        -- Évasion
+    [20925] = { kind = "block", bonus = 30, duration = 10, charges = 4 },  -- Bouclier sacré, rangs 1 à 3
+    [20927] = { kind = "block", bonus = 30, duration = 10, charges = 4 },
+    [20928] = { kind = "block", bonus = 30, duration = 10, charges = 4 },
+    [2565] = { kind = "block", bonus = 75, duration = 5, charges = 1 },    -- Maîtrise du blocage
+    [5277] = { kind = "dodge", bonus = 50, duration = 15 },   -- Évasion
 }
+local TRINKET = { kind = "trinket" }
+local FOREVER = math.huge
+
+local function Now() return Read(GetTime) or 0 end
 
 local function SpellName(id)
     if C_Spell and C_Spell.GetSpellName then
@@ -163,40 +179,144 @@ local function SpellName(id)
     if Plain(name) then return name end
 end
 
-local function ActiveEffects()
-    if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return {} end
+-- Sorts suivis, par numéro et par nom (un rang absent de la liste garde le nom).
+local function KnownSpells()
     local wanted, byName = {}, {}
-    for id, kind in pairs(EFFECT_SPELLS) do
-        wanted[id] = kind
+    for id, effect in pairs(EFFECT_SPELLS) do
+        wanted[id] = effect
         local name = SpellName(id)
-        if name then byName[name] = kind end
+        if name then byName[name] = effect end
     end
     if C_Item and C_Item.GetItemSpell then
         for _, slot in ipairs({ 13, 14 }) do
             local item = Read(GetInventoryItemID, "player", slot)
             if Plain(item) then
                 local name, id = Read(C_Item.GetItemSpell, item)
-                if Plain(id) then wanted[id] = "trinket" end
-                if Plain(name) then byName[name] = "trinket" end
+                if Plain(id) then wanted[id] = TRINKET end
+                if Plain(name) then byName[name] = TRINKET end
             end
         end
     end
+    return wanted, byName
+end
+
+-- Renvoie la liste des effets actifs et true si toutes les auras ont pu être
+-- lues (false si l'une d'elles est secrète, toujours le cas en combat sur
+-- Forever : la liste peut alors être incomplète).
+local function ActiveEffects()
+    if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return {}, false end
+    -- Le jeu peut aussi renvoyer « aucune aura » : on se fie à C_Secrets.
+    local hidden = C_Secrets and Read(C_Secrets.ShouldAurasBeSecret)
+    if Plain(hidden) and hidden == true then return {}, false end
+    local wanted, byName = KnownSpells()
     local found, seen = {}, {}
     for i = 1, 40 do
         local aura = Read(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
-        if type(aura) ~= "table" or (issecrettable and issecrettable(aura)) then break end
+        if aura == nil then break end
+        if type(aura) ~= "table" or (issecrettable and issecrettable(aura)) then return found, false end
         local id, name = aura.spellId, aura.name
-        if not (Plain(id) and Plain(name)) then break end
-        local kind = wanted[id] or byName[name]
-        if kind and not seen[name] then
+        if not (Plain(id) and Plain(name)) then return found, false end
+        local effect = wanted[id] or byName[name]
+        if effect and not seen[name] then
             seen[name] = true
-            found[#found + 1] = { name = name, kind = kind }
-            if #found >= MAX_BADGES then break end
+            local ends = aura.expirationTime
+            if not (Plain(ends) and type(ends) == "number" and ends > 0) then ends = FOREVER end
+            local charges = effect.charges
+            local left = aura.applications
+            if charges and Plain(left) and type(left) == "number" and left > 0 then charges = left end
+            found[#found + 1] = { name = name, kind = effect.kind, bonus = effect.bonus, ends = ends, charges = charges }
         end
     end
-    return found
+    return found, true
 end
 ns.ActiveEffects = ActiveEffects
+
+-- Dernière fiche lisible (hors combat), avec les effets actifs à ce moment-là
+-- et leur fin.
+local before
+
+-- Sorts suivis lancés par le joueur : en combat, les auras sont secrètes mais
+-- UNIT_SPELLCAST_SUCCEEDED donne encore le numéro du sort (vérifié en jeu).
+local casts = {}
+
+-- Heures des derniers blocages : UNIT_COMBAT donne encore l'action (BLOCK) en
+-- combat, seul le montant est secret (vérifié en jeu). Chaque blocage consomme
+-- une charge des effets de blocage (Bouclier sacré…).
+local blocks = {}
+
+local function OnHit(action, flag)
+    local blocked = (Plain(action) and action == "BLOCK") or (Plain(flag) and flag == "BLOCK")
+    if not blocked then return end
+    local now = Now()
+    blocks[#blocks + 1] = now
+    while blocks[1] and blocks[1] < now - 60 do table.remove(blocks, 1) end
+end
+ns.OnHit = OnHit
+
+-- Un effet à charges est épuisé quand il y a eu autant de blocages que de
+-- charges depuis son début.
+local function Spent(e, from)
+    if not (e.charges and e.kind == "block") then return false end
+    local n = 0
+    for _, at in ipairs(blocks) do
+        if at > from then n = n + 1 end
+    end
+    return n >= e.charges
+end
+
+local function OnCast(id)
+    if not Plain(id) then return end
+    local wanted, byName = KnownSpells()
+    local name = SpellName(id)
+    local effect = wanted[id] or (name and byName[name])
+    if not effect then return end
+    local now = Now()
+    ns.lastCastId = id   -- pour /tg debug
+    if ns.debugOn and ns.debugOn() then ns.DebugLog("sort lancé : " .. id) end
+    casts[name or tostring(id)] = {
+        kind = effect.kind, bonus = effect.bonus, at = now, charges = effect.charges,
+        ends = effect.duration and now + effect.duration or FOREVER,
+    }
+end
+ns.OnCast = OnCast
+
+-- En combat, esquive, parade et blocage sont secrets : on repart de la fiche
+-- d'avant le combat, on retire le bonus des effets connus qui ont pris fin et on
+-- ajoute celui des effets apparus. Si les auras restent lisibles, elles disent
+-- quels effets sont actifs ; sinon (Forever), on le déduit de la fin des effets
+-- notée hors combat et des sorts lancés depuis, actifs toute leur durée ou
+-- jusqu'à leur dernière charge consommée par un blocage.
+-- Renvoie l'estimation, nil si un effet au bonus inconnu (un bijou) a changé,
+-- puis les effets jugés actifs, par nom.
+local function Estimate(effects, known)
+    if not (before and before.effects) then return nil end
+    local now = {}
+    if known then
+        for _, e in ipairs(effects) do now[e.name] = e end
+    else
+        local t = Now()
+        for name, e in pairs(before.effects) do
+            if e.ends > t and not Spent(e, before.time) then now[name] = e end
+        end
+        for name, c in pairs(casts) do
+            if c.at >= before.time and c.ends > t and not Spent(c, c.at) then now[name] = c end
+        end
+    end
+    local est = { dodge = before.dodge, parry = before.parry, block = before.block }
+    for name, e in pairs(now) do
+        if not before.effects[name] then
+            if not e.bonus then return nil, now end
+            est[e.kind] = est[e.kind] + e.bonus
+        end
+    end
+    for name, e in pairs(before.effects) do
+        if not now[name] then
+            if not e.bonus then return nil, now end
+            est[e.kind] = math.max(0, est[e.kind] - e.bonus)
+        end
+    end
+    return est, now
+end
 
 function ns.Snapshot()
     local s = {}
@@ -207,9 +327,41 @@ function ns.Snapshot()
     s.dodge = Read(GetDodgeChance) or 0
     s.parry = Read(GetParryChance) or 0
     s.block = Read(GetBlockChance) or 0
-    s.meleeRating, s.meleeMod = Hit(CR_MELEE, GetHitModifier, "meleeRating")
-    s.spellRating, s.spellMod = Hit(CR_SPELL, GetSpellHitModifier, "spellRating")
-    if db and db.profile == "hud" then s.effects = ActiveEffects() end
+    s.meleeRating, s.meleeMod = Hit(CR_MELEE, GetHitModifier, "melee")
+    s.spellRating, s.spellMod = Hit(CR_SPELL, GetSpellHitModifier, "spell")
+    local effects, known = ActiveEffects()
+    s.effects = effects
+    s.readable = Plain(s.dodge) and Plain(s.parry) and Plain(s.block)
+    if s.readable then
+        local set
+        if known then
+            set = {}
+            for _, e in ipairs(effects) do set[e.name] = e end
+        end
+        before = { dodge = s.dodge, parry = s.parry, block = s.block, effects = set, time = Now() }
+    else
+        local active
+        s.estimate, active = Estimate(effects, known)
+        -- Auras secrètes : les pastilles viennent des effets jugés actifs.
+        if not known and active then
+            local list = {}
+            for name, e in pairs(active) do list[#list + 1] = { name = name, kind = e.kind } end
+            table.sort(list, function(x, y) return x.name < y.name end)
+            s.effects = list
+        end
+        if ns.debugOn and ns.debugOn() then
+            local names = {}
+            for _, e in ipairs(s.effects or {}) do names[#names + 1] = e.name end
+            local est = s.estimate
+            local text = est and ("esquive %.1f, parade %.1f, blocage %.1f"):format(est.dodge, est.parry, est.block)
+                or "impossible"
+            text = ("estimation : %s (effets : %s)"):format(text, #names > 0 and table.concat(names, ", ") or "aucun")
+            if text ~= ns.lastEstimate then
+                ns.lastEstimate = text
+                ns.DebugLog(text)
+            end
+        end
+    end
     return s
 end
 
@@ -589,7 +741,8 @@ local function PaintGauge(g, rating, modifier, cap, label)
     if top < HIT_SCALE_MIN then top = HIT_SCALE_MIN end
     g.rating:SetMinMaxValues(0, top)
     g.modifier:SetMinMaxValues(0, top)
-    g.rating:SetValue(rating or 0)
+    local knownRating = cache[g.key .. "Rating"]
+    g.rating:SetValue(rating or knownRating or 0)
     g.modifier:SetValue(modifier)
     g.mark:ClearAllPoints()
     g.mark:SetPoint("CENTER", g.frame, "LEFT", (g.width or 0) * cap / top, 0)
@@ -605,15 +758,22 @@ local function PaintGauge(g, rating, modifier, cap, label)
             g.missing:SetText("")
         end
     else
-        -- Somme impossible en combat : on montre le bonus en % seul quand le
-        -- score était nul hors combat (cas normal sur Forever).
-        color = NEUTRAL
-        if rating == nil and (g.key == "melee" and cache.meleeRating or cache.spellRating) == 0 then
+        -- Somme impossible en combat : avec un score nul hors combat, le bonus
+        -- en % seul est le total exact ; sinon on reprend le total d'avant le
+        -- combat (« ~ »), le toucher ne bougeant guère pendant un combat.
+        local known = cache[g.key .. "Total"]
+        g.missing:SetText("")
+        if rating == nil and knownRating == 0 then
+            color = NEUTRAL
             GaugeText(g, label, color, FMT_SECRET, modifier, Pct(cap))
+        elseif known then
+            color = known >= cap and GOOD or CLOSE
+            GaugeText(g, label, color, FMT_ESTIMATE .. FMT_PAIR, Pct(known), Pct(cap))
+            if known < cap then g.missing:SetFormattedText(FMT_ESTIMATE .. L.hitMissing, Pct(cap - known)) end
         else
+            color = NEUTRAL
             GaugeText(g, label, color, FMT_HIDDEN, Pct(cap))
         end
-        g.missing:SetText("")
     end
     g.rating:SetStatusBarColor(color[1], color[2], color[3], 1)
     g.modifier:SetStatusBarColor(color[1], color[2], color[3], 1)
@@ -689,16 +849,19 @@ local function Paint(s)
     rows.crush.label:SetText(L.crush)
     rows.crit.label:SetText(L.crit)
 
+    -- Hors combat, les totaux sont exacts ; en combat, estimés (« ~ ») à partir
+    -- de la fiche d'avant le combat et des effets apparus ou disparus.
     local cap = Calc.CoverageCap(level, attacker)
-    local readable = Plain(s.dodge) and Plain(s.parry) and Plain(s.block)
-    if readable then
-        local t = Calc.Table(level, defense, attacker, s.dodge, s.parry, s.block)
-        rows.avoidance.value:SetFormattedText(FMT_TOTAL, Pct(t.sheetAvoidance))
+    local base = s.readable and s or s.estimate
+    if base then
+        local mark = s.readable and "" or FMT_ESTIMATE
+        local t = Calc.Table(level, defense, attacker, base.dodge, base.parry, base.block)
+        rows.avoidance.value:SetFormattedText(mark .. FMT_TOTAL, Pct(t.sheetAvoidance))
         Color(rows.avoidance.value, NEUTRAL)
-        rows.coverage.value:SetFormattedText(FMT_PAIR, Pct(t.sheetCoverage), Pct(cap))
+        rows.coverage.value:SetFormattedText(mark .. FMT_PAIR, Pct(t.sheetCoverage), Pct(cap))
         Color(rows.coverage.value, CapColor(t.sheetCoverage, cap))
         crit, crush = t.crit, t.crush
-        hud.big:SetFormattedText(FMT_TOTAL, Pct(t.sheetCoverage))
+        hud.big:SetFormattedText(mark .. FMT_TOTAL, Pct(t.sheetCoverage))
         Color(hud.big, CapColor(t.sheetCoverage, cap))
     else
         hud.big:SetText(FMT_TOTAL_HIDDEN)
@@ -876,7 +1039,7 @@ end)
 -- coupe hors déplacement pour ne pas bloquer la caméra ni les clics.
 holder:EnableMouse(false)
 
-holder:SetScript("OnEvent", function(_, event, arg1)
+holder:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
         TitanGradeDB = TitanGradeDB or {}
@@ -894,6 +1057,13 @@ holder:SetScript("OnEvent", function(_, event, arg1)
         holder:RegisterEvent("PLAYER_TARGET_CHANGED")
         holder:RegisterEvent("PLAYER_ENTERING_WORLD")
         holder:RegisterEvent("MODIFIER_STATE_CHANGED")
+        if holder.RegisterUnitEvent then
+            holder:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+            holder:RegisterUnitEvent("UNIT_COMBAT", "player")
+        else
+            holder:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+            holder:RegisterEvent("UNIT_COMBAT")
+        end
         inCombat = (Read(UnitAffectingCombat, "player")) == true
         ns.Refresh()
         if ns.BuildOptions then
@@ -905,16 +1075,182 @@ holder:SetScript("OnEvent", function(_, event, arg1)
         SyncMouse()
         return
     end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if arg1 == "player" then OnCast(arg3) end   -- unité, GUID du sort, numéro
+        return
+    end
+    if event == "UNIT_COMBAT" then
+        if arg1 == "player" then OnHit(arg2, arg3) end   -- unité, action, drapeau
+        return
+    end
     if event == "PLAYER_REGEN_DISABLED" then
         inCombat = true
+        if ns.debugOn() then ns.DebugLog("début du combat") end
     elseif event == "PLAYER_REGEN_ENABLED" then
         inCombat = false
+        if ns.debugOn() then ns.DebugLog("fin du combat") end
     elseif event == "PLAYER_ENTERING_WORLD" then
         inCombat = (Read(UnitAffectingCombat, "player")) == true
     end
     Update()
 end)
 holder:RegisterEvent("ADDON_LOADED")
+
+-- ---------------------------------------------------------------- diagnostic
+
+-- /tg debug : ce que l'addon peut lire des auras (les /run du chat sont plus
+-- bridés que le code d'un addon). Affiche un état et active le suivi des buffs
+-- ajoutés et retirés (UNIT_AURA), les sorts suivis et l'entrée et la sortie de
+-- combat ; /tg debug off le coupe, /tg debug clear vide le journal. Tout est
+-- aussi noté dans TitanGradeDB.debugLog, écrit sur le disque à chaque /reload.
+-- Textes non traduits : outil de mise au point.
+local DEBUG_LOG_MAX = 2000
+local debugOn = false
+
+local function DebugLog(text)
+    print("|cff88ccffTitanGrade debug|r " .. text)
+    if not db then return end
+    local log = db.debugLog
+    if type(log) ~= "table" then log = {} db.debugLog = log end
+    local clock = (date or os.date)("%H:%M:%S")
+    log[#log + 1] = ("%s %.1f %s"):format(clock, Now(), text)
+    while #log > DEBUG_LOG_MAX do table.remove(log, 1) end
+end
+ns.DebugLog = DebugLog
+ns.debugOn = function() return debugOn end
+
+local function Describe(ok, ...)
+    if not ok then return "erreur : " .. tostring((...)) end
+    local n = select("#", ...)
+    if n == 0 then return "aucune valeur" end
+    local v = ...
+    if issecret(v) then return "valeur secrète" end
+    if type(v) ~= "table" then return tostring(v) end
+    if issecrettable and issecrettable(v) then return "table secrète" end
+    local id = v.auraInstanceID
+    return ("table (instance %s, sort %s)"):format(
+        id == nil and "nil" or issecret(id) and "secret" or tostring(id),
+        v.spellId == nil and "nil" or issecret(v.spellId) and "secret" or tostring(v.spellId))
+end
+
+local function Probe(label, fn, ...)
+    DebugLog(label .. " : " .. Describe(pcall(fn, ...)))
+end
+
+
+local debugFrame
+ns.DEBUG_CHAT_EVENTS = {
+    "CHAT_MSG_SPELL_SELF_BUFF", "CHAT_MSG_SPELL_PERIODIC_SELF_BUFFS", "CHAT_MSG_SPELL_AURA_GONE_SELF",
+    "CHAT_MSG_COMBAT_SELF_MISSES", "CHAT_MSG_COMBAT_CREATURE_VS_SELF_MISSES", "CHAT_MSG_COMBAT_MISC_INFO",
+}
+local function Debug(arg)
+    local U = C_UnitAuras or {}
+    if arg == "clear" then
+        db.debugLog = nil
+        print("|cff88ccffTitanGrade debug|r journal vidé")
+        return
+    end
+    if arg == "off" then
+        if debugFrame then
+            debugFrame:UnregisterEvent("UNIT_AURA")
+            debugFrame:UnregisterEvent("UNIT_COMBAT")
+            debugFrame:UnregisterEvent("COMBAT_TEXT_UPDATE")
+            for _, event in ipairs(ns.DEBUG_CHAT_EVENTS) do pcall(debugFrame.UnregisterEvent, debugFrame, event) end
+        end
+        debugOn = false
+        DebugLog("suivi coupé")
+        return
+    end
+    local id = ns.lastCastId or 20928
+    local name = SpellName(id) or "?"
+    Probe("combat", function() return inCombat end)
+    Probe("ShouldAurasBeSecret", function() return C_Secrets.ShouldAurasBeSecret() end)
+    Probe("GetPlayerAuraBySpellID(" .. id .. ")", U.GetPlayerAuraBySpellID, id)
+    Probe("GetAuraDataBySpellName(" .. name .. ")", U.GetAuraDataBySpellName, "player", name, "HELPFUL")
+    Probe("GetAuraDataByIndex(1)", U.GetAuraDataByIndex, "player", 1, "HELPFUL")
+    Probe("nombre de buffs", function()
+        local n = 0
+        for i = 1, 40 do
+            if not U.GetAuraDataByIndex("player", i, "HELPFUL") then break end
+            n = n + 1
+        end
+        return n
+    end)
+    Probe("GetAuraSlots", function() return select("#", U.GetAuraSlots("player", "HELPFUL")) - 1 end)
+    if not debugFrame then
+        debugFrame = CreateFrame("Frame")
+        debugFrame:SetScript("OnEvent", function(_, event, ...)
+            local handler = debugFrame[event]
+            if handler then handler(...) end
+        end)
+        local function V(x)
+            if x == nil then return "nil" elseif issecret(x) then return "secret" end
+            return tostring(x)
+        end
+        local function Hidden(t) return issecret(t) or (issecrettable and issecrettable(t)) end
+        -- Buffs ajoutés, modifiés (une charge consommée ?) et retirés.
+        debugFrame.UNIT_AURA = function(unit, info)
+            if unit ~= "player" or type(info) ~= "table" then return end
+            local ok, added, updated, removed = pcall(function()
+                return info.addedAuras, info.updatedAuraInstanceIDs, info.removedAuraInstanceIDs
+            end)
+            if not ok then return end
+            -- Dernière ligne de l'onglet « Journal de combat » du chat, écrit par
+            -- l'interface du jeu (« Vous gagnez Redoute. ») : lisible ?
+            if added ~= nil then
+                local cf = COMBATLOG or ChatFrame2
+                if cf and cf.GetNumMessages then
+                    DebugLog("onglet journal : " .. Describe(pcall(function()
+                        return (cf:GetMessageInfo(cf:GetNumMessages()))
+                    end)))
+                end
+            end
+            if added ~= nil and Hidden(added) then DebugLog("buff ajouté : liste secrète")
+            elseif added ~= nil then Probe("buff ajouté", function() return added[1] end) end
+            if updated ~= nil then DebugLog("buff modifié : " .. (Hidden(updated) and "liste secrète" or V(updated[1]))) end
+            if removed ~= nil and Hidden(removed) then DebugLog("buff retiré : liste secrète")
+            elseif removed ~= nil then
+                Probe("buff retiré", function()
+                    local r = removed[1]
+                    if r == nil or issecret(r) then return r end
+                    return r, U.GetAuraDataByAuraInstanceID and U.GetAuraDataByAuraInstanceID("player", r)
+                end)
+            end
+        end
+        -- Texte de combat flottant : SPELL_AURA_START / END donnent le nom du
+        -- buff gagné ou perdu (« +Redoute »), si le jeu les envoie encore.
+        debugFrame.COMBAT_TEXT_UPDATE = function(kind)
+            if type(kind) == "string" and not issecret(kind)
+                and not (kind:find("AURA", 1, true) or kind:find("BLOCK", 1, true)) then return end
+            local info = { pcall(GetCurrentCombatTextEventInfo) }
+            DebugLog(("texte de combat : %s | %s, %s"):format(V(kind),
+                info[1] and V(info[2]) or "erreur", info[1] and V(info[3]) or tostring(info[2])))
+        end
+        -- Anciens messages de combat du chat (« Vous gagnez Redoute. »).
+        local function Chat(event)
+            debugFrame[event] = function(text) DebugLog(event .. " : " .. V(text)) end
+        end
+        for _, event in ipairs(ns.DEBUG_CHAT_EVENTS) do Chat(event) end
+        -- Coups reçus : action (WOUND, BLOCK, DODGE…), drapeau (BLOCK pour un
+        -- blocage partiel, CRUSHING…), montant.
+        debugFrame.UNIT_COMBAT = function(unit, action, flag, amount)
+            if unit ~= "player" then return end
+            DebugLog(("coup reçu : action %s, drapeau %s, montant %s"):format(V(action), V(flag), V(amount)))
+        end
+    end
+    debugFrame:RegisterUnitEvent("UNIT_AURA", "player")
+    debugFrame:RegisterUnitEvent("UNIT_COMBAT", "player")
+    local refused = {}
+    for _, event in ipairs({ "COMBAT_TEXT_UPDATE", unpack(ns.DEBUG_CHAT_EVENTS) }) do
+        if not pcall(debugFrame.RegisterEvent, debugFrame, event) then refused[#refused + 1] = event end
+    end
+    DebugLog("événements refusés : " .. (#refused > 0 and table.concat(refused, ", ") or "aucun"))
+    local GetCVar = C_CVar and C_CVar.GetCVar or GetCVar
+    Probe("texte de combat activé", GetCVar, "enableFloatingCombatText")
+    Probe("texte de combat : auras", GetCVar, "floatingCombatTextAuras_v2")
+    debugOn = true
+    DebugLog("suivi activé (/tg debug off pour couper)")
+end
 
 SLASH_TITANGRADE1 = "/titangrade"
 SLASH_TITANGRADE2 = "/tg"
@@ -938,6 +1274,8 @@ SlashCmdList.TITANGRADE = function(msg)
         end
         ns.SetOption("profile", wanted)
         print(L.chatProfile:format(L[ns.PROFILE_LABELS[wanted]]))
+    elseif cmd == "debug" then
+        Debug((msg or ""):lower():match("^%s*%S+%s+(%S+)"))
     elseif cmd == "show" or cmd == "hide" then
         db.hidden = cmd == "hide" or nil
         holder:SetShown(not db.hidden)
