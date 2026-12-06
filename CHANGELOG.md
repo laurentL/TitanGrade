@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 - Measured statistics: every melee hit you take is counted by level gap with your target (miss, dodge, parry, block, crit, crushing). A thin bar under the attack table shows the measured table, with the measured values in grey on the right; the compact panel shows it next to Avoidance, the HUD as a second thin bar and a grey total. Option "Measured statistics" to hide it.
 - Minimap button: left-click for the statistics window, right-click for the options, drag it around the minimap. Option "Minimap button" to hide it.
 - Statistics window (`/tg stats` or the options button): one line per level gap, measured avoidance and coverage next to the expected ones, current target highlighted, Reset button.
